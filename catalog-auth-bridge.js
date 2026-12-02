@@ -1,4 +1,3 @@
-/* Exposes the current Auth UID for catalog/profile reads (UID-keyed, per database rules). */
 (function () {
   function publish(user) {
     window.catalogAuthUid = user ? user.uid : null;
