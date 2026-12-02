@@ -104,7 +104,6 @@
       box-shadow: 0 4px 12px rgba(0,0,0,0.1);
     }
 
-    /* 3-dot menu */
     .game-card-menu-wrap {
       position: absolute;
       top: 8px;
@@ -404,7 +403,6 @@
       background: #d97706;
     }
 
-    /* Report modal */
     .report-overlay {
       position: fixed;
       top: 0;
@@ -559,7 +557,6 @@
   </aside>
 </div>
 
-<!-- Report modal -->
 <div class="report-overlay" id="reportOverlay" onclick="if(event.target===this)closeReportModal()">
   <div class="report-modal">
     <h3>Report Game</h3>
@@ -607,7 +604,7 @@ var allGames = {};
 var reportingGameKey = null;
 
 function isAdmin() {
-  // Client hint only — real enforcement is the `admin` custom claim + database rules.
+
   return localStorage.getItem('isAdmin') === 'true';
 }
 
@@ -626,7 +623,6 @@ function updateHeader() {
     `;
   }
 
-  // Show admin banner if user is admin
   const adminBanner = document.getElementById('adminBanner');
   if (adminBanner) {
     if (isAdmin()) {
@@ -650,7 +646,7 @@ function logout(){
 }
 
 function loadReportsDashboard() {
-  // Admin-only: relies on database rules (.read = admin claim). Failures are expected for non-admins.
+
   var container = document.getElementById('gamesContainer');
   db.ref('reports').limitToLast(50).once('value').then(function (snap) {
     var reports = snap.val() || {};
@@ -732,8 +728,6 @@ function renderGames(gamesObj) {
   });
 }
 
-// ---------- 3-dot card menu ----------
-
 function closeAllCardMenus() {
   document.querySelectorAll('.card-dropdown.open').forEach(function(d) {
     d.classList.remove('open');
@@ -756,7 +750,6 @@ function toggleCardMenu(event, btn) {
 
 document.addEventListener('click', closeAllCardMenus);
 
-// ---------- Game reporting ----------
 
 function openReportModal(event, encodedKey) {
   event.stopPropagation();
@@ -820,7 +813,6 @@ function submitReport() {
   });
 }
 
-// ---------- Friends (UID-based; usernames are display keys) ----------
 
 function currentUid() {
   try { if (window.firebaseAuth && firebaseAuth.currentUser) return firebaseAuth.currentUser.uid; } catch (e) {}
