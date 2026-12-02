@@ -491,7 +491,7 @@
       }
     }
 
-    async function acceptFriendRequest(fromName) {
+   async function acceptFriendRequest(fromName) {
       var uid = currentUid();
       var currentUserName = currentUsername();
       var db = getDb();
@@ -508,7 +508,7 @@
       updates['users/' + targetUid + '/outgoingRequests/' + currentUserName] = null;
 
       try {
-        await uid).update(updates);
+        await db.ref('users/' + uid).update(updates);
         alert('You are now friends with ' + fromName + '!');
       } catch (error) {
         alert('Failed to accept request: ' + error.message);
@@ -522,14 +522,12 @@
       if (/[.#$[\]/]/.test(fromName)) return;
       var updates = {};
       updates['users/' + uid + '/friendRequests/' + fromName] = null;
-      if (fromName) {
-        getUidFromUsername(fromName).then(function (targetUid) {
-          if (targetUid) {
-            updates['users/' + targetUid + '/outgoingRequests/' + currentUsername()] = null;
-            uid).update(updates);
-          }
-        });
-      }
+      getUidFromUsername(fromName).then(function (targetUid) {
+        if (targetUid) {
+          updates['users/' + targetUid + '/outgoingRequests/' + currentUsername()] = null;
+          db.ref('users/' + uid).update(updates);
+        }
+      });
     }
 
     function removeFriend(friendName) {
@@ -544,7 +542,7 @@
         var updates = {};
         updates['users/' + uid + '/friends/' + friendName] = null;
         updates['users/' + targetUid + '/friends/' + currentUsername()] = null;
-        uid).update(updates);
+        db.ref('users/' + uid).update(updates);
       });
     }
 
