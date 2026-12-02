@@ -508,7 +508,7 @@
       updates['users/' + targetUid + '/outgoingRequests/' + currentUserName] = null;
 
       try {
-        await db.ref().update(updates);
+        await uid).update(updates);
         alert('You are now friends with ' + fromName + '!');
       } catch (error) {
         alert('Failed to accept request: ' + error.message);
@@ -526,7 +526,7 @@
         getUidFromUsername(fromName).then(function (targetUid) {
           if (targetUid) {
             updates['users/' + targetUid + '/outgoingRequests/' + currentUsername()] = null;
-            db.ref().update(updates);
+            uid).update(updates);
           }
         });
       }
@@ -544,7 +544,7 @@
         var updates = {};
         updates['users/' + uid + '/friends/' + friendName] = null;
         updates['users/' + targetUid + '/friends/' + currentUsername()] = null;
-        db.ref().update(updates);
+        uid).update(updates);
       });
     }
 
