@@ -1,4 +1,4 @@
-// Publish ideas directly to Firebase RTDB (static hosting has no /api/ideas backend).
+
 (function () {
   function getDb() {
     if (window.firebaseDb) return window.firebaseDb;
