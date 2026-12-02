@@ -205,7 +205,6 @@ nav a:hover{
   background:#0d8d2b;
 }
 
-/* Modal Styles */
 .modal-overlay {
   position: fixed;
   top: 0; left: 0;
@@ -369,12 +368,10 @@ function loadBalance(){
     document.getElementById("dynamiteBalance").innerText = "0";
     return;
   }
-  // Canonical field is "Dynamites" (capital D). Read it, migrate legacy lowercase if needed.
   var balanceRef = db.ref("users/" + uid + "/Dynamites");
   balanceRef.on("value", function (snapshot) {
     var balance = snapshot.val();
     if (balance == null) {
-      // One-time migration from legacy lowercase path.
       db.ref("users/" + uid + "/dynamites").once("value").then(function (legacy) {
         var v = legacy.val();
         if (typeof v === 'number') { balanceRef.set(v); }
@@ -438,11 +435,10 @@ async function claimKey() {
       var amountToAdd = Number(data.amount || 200);
       if (!Number.isFinite(amountToAdd) || amountToAdd <= 0 || amountToAdd > 10000) amountToAdd = 200;
 
-      // Claim-once: transaction fails if key already exists (prevents double-claim races).
       var claimed = false;
       try {
         var tx = await usedKeyRef.transaction(function (cur) {
-          if (cur !== null) return; // abort: already claimed
+          if (cur !== null) return; 
           return {
             claimed_by: uname,
             claimed_by_uid: uid,
