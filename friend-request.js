@@ -1,5 +1,3 @@
-// Friend requests via Firebase Realtime Database (no custom /api backend on static hosting).
-// Expects firebase-auth.js (window.firebaseAuth / window.firebaseDb) or compat firebase global.
 (function () {
   function getDb() {
     if (window.firebaseDb) return window.firebaseDb;
