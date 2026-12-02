@@ -177,9 +177,6 @@ nav a:hover {
   transform: scale(1.1);
 }
 
-/* --- Avatar preview: classic old-school Roblox R6 style ---
-   Flat matte colors, thin black outlines, sharp rectangular blocks
-   for the torso/arms/legs, and a capsule-shaped head (not a circle). */
 .avatar-container {
   position: relative;
   width: 150px;
@@ -196,7 +193,6 @@ nav a:hover {
   transition: background-color 0.2s;
 }
 
-/* Classic Roblox head: capsule/cylinder shape, squished flatter */
 .av-head {
   width: 62px;
   height: 58px;
@@ -206,7 +202,6 @@ nav a:hover {
   z-index: 10;
 }
 
-/* Plain rectangular torso, no stripe or shading */
 .av-torso {
   width: 74px;
   height: 84px;
@@ -565,8 +560,6 @@ nav a:hover {
         updateInventoryUI(finalUser.inventory || {}, finalUser.equipped || {});
     }
 
-    // Catalog items are public read; writes are restricted to admins via security rules
-    // (manage items with an admin tool, not from this page).
     async function loadCatalog() {
         const catalogRef = db.ref("catalog");
         const snapshot = await catalogRef.once("value");
