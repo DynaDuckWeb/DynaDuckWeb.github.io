@@ -490,31 +490,27 @@
         alert('Failed to send request: ' + error.message);
       }
     }
-
-   async function acceptFriendRequest(fromName) {
+    async function acceptFriendRequest(fromName) {
       var uid = currentUid();
       var currentUserName = currentUsername();
       var db = getDb();
       if (!uid || !currentUserName || !db) return;
       if (/[.#$[\]/]/.test(fromName)) return;
-
       var targetUid = await getUidFromUsername(fromName);
       if (!targetUid) return;
-
       var updates = {};
       updates['users/' + uid + '/friends/' + fromName] = true;
       updates['users/' + targetUid + '/friends/' + currentUserName] = true;
       updates['users/' + uid + '/friendRequests/' + fromName] = null;
       updates['users/' + targetUid + '/outgoingRequests/' + currentUserName] = null;
-
       try {
         await db.ref('users/' + uid).update(updates);
+        loadFriendsList();
         alert('You are now friends with ' + fromName + '!');
       } catch (error) {
         alert('Failed to accept request: ' + error.message);
       }
     }
-
     function declineFriendRequest(fromName) {
       var uid = currentUid();
       var db = getDb();
@@ -528,22 +524,24 @@
           db.ref('users/' + uid).update(updates);
         }
       });
+      loadFriendsList();
     }
-
     function removeFriend(friendName) {
-      if (!friendName || /[.#$[\]/]/.test(friendName)) return;
+┃…      if (!friendName || /[.#$[\]/]/.test(friendName)) return;
       if (!confirm('Remove ' + friendName + ' from your friends list?')) return;
-      var uid = currentUid();
+SubagentsShellTerminalsescshow inactive ctrl+atabs ←/→      var uid = currentUid();
       var db = getDb();
       if (!uid || !db) return;
-
+Build·Nemotron 3.5 Lightning Free
       getUidFromUsername(friendName).then(function (targetUid) {
-        if (!targetUid) return;
+~/Music/DynaDuck 0.1.35        if (!targetUid) return;
         var updates = {};
         updates['users/' + uid + '/friends/' + friendName] = null;
         updates['users/' + targetUid + '/friends/' + currentUsername()] = null;
         db.ref('users/' + uid).update(updates);
       });
+    
+      loadFriendsList();
     }
 
     function filterGames() {
