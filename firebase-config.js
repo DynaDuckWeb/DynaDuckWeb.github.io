@@ -1,5 +1,3 @@
-// Shared Firebase config. Prefer firebase-auth.js (it guards double-init and wires Auth).
-// This file is kept for pages that load it directly.
 (function () {
   var firebaseConfig = {
     apiKey: "AIzaSyDtxYw55qR1wO3fw3EBivVhz4XI_H7GzvQ",
