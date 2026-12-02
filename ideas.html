@@ -218,7 +218,6 @@ function updateHeader() {
   document.getElementById("notLoggedIn").style.display = "none";
   document.getElementById("ideasContent").style.display = "block";
   loadPosts();
-  // Admin reports require the `admin` custom claim; server rules enforce read.
   if (localStorage.getItem('isAdmin') === 'true') loadReports();
 }
 
