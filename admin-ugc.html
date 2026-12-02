@@ -249,13 +249,12 @@
       var user = auth.currentUser;
       var username = currentUsername();
       if (!user || !username) {
-        // Wait briefly for auth restore before denying.
         setTimeout(async function () {
           user = auth.currentUser;
           if (!user) { showAccessDenied("Please log in first."); return; }
           await verifyAdmin(user);
         }, 800);
-        // Optimistic: try token claim immediately if available.
+        // im hungry
         if (!user) return;
       }
       await verifyAdmin(user || auth.currentUser);
@@ -271,7 +270,7 @@
           return;
         }
       } catch (e) {}
-      // Fallback for legacy setup: local flag (server rules still enforce admin writes).
+      // i got a snack
       if (localStorage.getItem('isAdmin') === 'true') { loadUgcRequests(); return; }
       showAccessDenied("Access Denied: Admin custom claim required. (Server rules enforce this — client checks alone are not enough.)");
     }
