@@ -205,17 +205,14 @@ document.getElementById('settingsForm').addEventListener('submit', function (e) 
   var email = document.getElementById('userEmail').value.trim().slice(0, 100);
 
   var tasks = [];
-  // Display name is profile-only, safe to store in RTDB (never a password).
   if (displayName) {
     tasks.push(db.ref('users/' + uid + '/displayName').set(displayName));
   }
-  // Email change must go through Firebase Auth (sends verification, updates token).
   if (email && email !== (user.email || '')) {
     tasks.push(user.updateEmail(email).then(function () {
       return db.ref('users/' + uid + '/email').set(email);
     }));
   }
-  // Password change must go through Firebase Auth — NEVER store passwords in RTDB.
   if (newPassword && newPassword.trim() !== "") {
     if (newPassword.length < 6) { alert('Password must be at least 6 characters.'); return; }
     tasks.push(user.updatePassword(newPassword));
@@ -244,7 +241,6 @@ function deleteAccount() {
   if (!confirm("Permanently delete your account and profile? This cannot be undone.")) return;
   var credential = firebase.auth.EmailAuthProvider.credential(user.email, pw);
   user.reauthenticateWithCredential(credential).then(function () {
-    // Remove profile + username reservation, then delete the Auth user.
     return db.ref('users/' + uid).once('value').then(function (snap) {
       var profile = snap.val() || {};
       var ops = [db.ref('users/' + uid).remove()];
