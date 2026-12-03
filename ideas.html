@@ -52,13 +52,42 @@ nav a:hover { color:#11AD36; }
   margin-bottom:15px;
   box-shadow:0 3px 12px rgba(0,0,0,0.1);
 }
-.idea h3 { margin:0 0 5px 0; }
+.idea h3 { margin:0 0 5px 0; word-break:break-word; }
 .idea .meta { font-size:0.85em; color:#11AD36; font-weight:600; margin-bottom:8px; }
+.idea .text { white-space:pre-wrap; word-break:break-word; margin:0 0 6px 0; }
 .idea .actions {
   display:flex;
   gap:10px;
   margin-top:10px;
 }
+.show-more {
+  background:none;
+  border:none;
+  color:#11AD36;
+  font-weight:600;
+  cursor:pointer;
+  padding:4px 0;
+  font-size:0.9em;
+}
+.show-more:hover { text-decoration:underline; }
+.reply {
+  border-top:1px solid #ddd;
+  padding:6px 5px;
+  display:flex;
+  justify-content:space-between;
+  align-items:flex-start;
+  gap:10px;
+}
+.reply-text { flex:1; word-break:break-word; white-space:pre-wrap; }
+.reply-report {
+  background:none;
+  border:none;
+  color:#aaa;
+  cursor:pointer;
+  font-size:0.8em;
+  padding:2px 4px;
+}
+.reply-report:hover { color:#d9534f; }
 #adminReports {
   background:#fff;
   padding:20px;
@@ -143,6 +172,21 @@ const firebaseConfig = {
 
 if (!firebase.apps.length) firebase.initializeApp(firebaseConfig);
 const db = firebase.database();
+
+const TEXT_LIMIT = 300;
+const REPLY_PREVIEW = 3;
+const BAD_KEY = /[.#$[\]]/;
+
+let postsCache = [];
+let sortMode = 'newest';
+let postsListenerAttached = false;
+const repliesCache = {};
+const repliesListeners = {};
+const expandedText = {};
+const expandedReplies = {};
+const openBoxes = {};
+const drafts = {};
+
 function getUid() {
   try { if (window.firebaseAuth && firebaseAuth.currentUser) return firebaseAuth.currentUser.uid; } catch (e) {}
   return localStorage.getItem('firebaseUid');
@@ -179,18 +223,79 @@ const bannedWords = [
   "snapchat", "roblox", "onlyfans", "kick.com", "steamcommunity", "gui", "script", "hack"
 ];
 
+const leetMap = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't' };
+
+function normalizeText(s) {
+  return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+function splitTokens(s) {
+  return normalizeText(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+}
+
+function joinSingles(tokens) {
+  const out = [];
+  let run = '';
+  tokens.forEach(function (t) {
+    if (t.length === 1) {
+      run += t;
+    } else {
+      if (run) { out.push(run); run = ''; }
+      out.push(t);
+    }
+  });
+  if (run) out.push(run);
+  return out;
+}
+
+function hasSequence(tokens, seq) {
+  if (!seq.length || tokens.length < seq.length) return false;
+  for (let i = 0; i <= tokens.length - seq.length; i++) {
+    let ok = true;
+    for (let j = 0; j < seq.length; j++) {
+      if (tokens[i + j] !== seq[j]) { ok = false; break; }
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+const blockedSingles = new Set();
+const blockedPhrases = [];
+bannedWords.forEach(function (w) {
+  const t = splitTokens(w);
+  if (t.length === 1) blockedSingles.add(t[0]);
+  else if (t.length > 1) blockedPhrases.push(t);
+});
+
+function matchTokens(tokens, strict) {
+  const lists = [tokens, joinSingles(tokens)];
+  for (let i = 0; i < lists.length; i++) {
+    const list = lists[i];
+    for (let j = 0; j < list.length; j++) {
+      if (blockedSingles.has(list[j]) && (!strict || list[j].length > 3)) return true;
+    }
+    if (!strict) {
+      for (let k = 0; k < blockedPhrases.length; k++) {
+        if (hasSequence(list, blockedPhrases[k])) return true;
+      }
+    }
+  }
+  return false;
+}
 
 function isBlocked(text = "") {
   if (!text) return false;
   const lower = text.toLowerCase();
   if (urlRegex.test(lower)) return true;
-  return bannedWords.some(w => {
-    const escaped = w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const regex = new RegExp(`\\b${escaped}\\b`, 'i');
-    return regex.test(lower);
-  });
+  const base = normalizeText(text);
+  if (matchTokens(splitTokens(base), false)) return true;
+  const leet = base
+    .replace(/@/g, 'a')
+    .replace(/\$/g, 's')
+    .replace(/[013457]/g, function (c) { return leetMap[c]; });
+  return matchTokens(splitTokens(leet), true);
 }
-
 
 function updateHeader() {
   const user = getUser();
@@ -236,7 +341,7 @@ function addIdea() {
   const title = document.getElementById("ideaTitle").value.trim().slice(0, 80);
   const text = document.getElementById("ideaDesc").value.trim().slice(0, 1000);
   if (!title || !text) return alert("Fill all fields");
-  if (isBlocked(title + " " + text)) return alert("Blocked content detected");
+  if (isBlocked(title) || isBlocked(text) || isBlocked(title + " " + text)) return alert("Blocked content detected");
   db.ref("posts").push().set({
     title: title,
     text: text,
@@ -249,52 +354,128 @@ function addIdea() {
   document.getElementById("ideaDesc").value = "";
 }
 
-let postsListenerAttached = false;
+function sortIdeas(mode) {
+  sortMode = mode === 'likes' ? 'likes' : 'newest';
+  renderPosts();
+}
 
 function loadPosts() {
   if (postsListenerAttached) return;
   postsListenerAttached = true;
-  const container = document.getElementById("ideasList");
-  db.ref("posts").limitToLast(100).on("value", snap => {
-    container.innerHTML = "";
-    snap.forEach(postSnap => {
-      const post = postSnap.val() || {};
+  db.ref("posts").limitToLast(100).on("value", function (snap) {
+    postsCache = [];
+    snap.forEach(function (postSnap) {
       const id = postSnap.key;
-      if (/[.#$[\]]/.test(id)) return;
-      const div = document.createElement("div");
-      div.className = "idea";
-      var h = document.createElement('h3'); h.textContent = post.title || 'Untitled';
-      var meta = document.createElement('div'); meta.className = 'meta'; meta.textContent = 'By ' + (post.user || post.creator || 'Anonymous');
-      var p = document.createElement('p'); p.textContent = post.text || '';
-      var acts = document.createElement('div'); acts.className = 'actions';
-      var rb = document.createElement('button'); rb.className = 'green-btn'; rb.textContent = 'Reply';
-      rb.onclick = (function (pid) { return function () { toggleReply(pid); }; })(id);
-      var rp = document.createElement('button'); rp.className = 'green-btn'; rp.textContent = 'Report';
-      rp.onclick = (function (pid) { return function () { reportPost(pid); }; })(id);
-      acts.appendChild(rb); acts.appendChild(rp);
-      var replies = document.createElement('div'); replies.id = 'replies-' + id;
-      var box = document.createElement('div'); box.id = 'replyBox-' + id; box.style.display = 'none'; box.style.marginTop = '10px';
-      var inp = document.createElement('input'); inp.id = 'replyInput-' + id; inp.style.cssText = 'width:100%;padding:8px;box-sizing:border-box;';
-      var send = document.createElement('button'); send.className = 'green-btn'; send.textContent = 'Send';
-      send.onclick = (function (pid) { return function () { addReply(pid); }; })(id);
-      box.appendChild(inp); box.appendChild(send);
-      div.appendChild(h); div.appendChild(meta); div.appendChild(p); div.appendChild(acts); div.appendChild(replies); div.appendChild(box);
-      container.appendChild(div);
-      loadReplies(id);
+      if (BAD_KEY.test(id)) return;
+      postsCache.push({ id: id, data: postSnap.val() || {} });
     });
+    renderPosts();
   });
+}
+
+function renderPosts() {
+  const container = document.getElementById("ideasList");
+  if (!container) return;
+  const list = postsCache.slice();
+  if (sortMode === 'likes') {
+    list.sort(function (a, b) {
+      return (Number(b.data.likes) || 0) - (Number(a.data.likes) || 0) || (b.data.timestamp || 0) - (a.data.timestamp || 0);
+    });
+  } else {
+    list.sort(function (a, b) { return (b.data.timestamp || 0) - (a.data.timestamp || 0); });
+  }
+  container.innerHTML = "";
+  list.forEach(function (item) {
+    container.appendChild(buildPost(item.id, item.data));
+    attachReplies(item.id);
+    renderReplies(item.id);
+  });
+}
+
+function buildPost(id, post) {
+  const div = document.createElement("div");
+  div.className = "idea";
+
+  const h = document.createElement('h3');
+  h.textContent = post.title || 'Untitled';
+
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  meta.textContent = 'By ' + (post.user || post.creator || 'Anonymous');
+
+  const full = String(post.text || '');
+  const isLong = full.length > TEXT_LIMIT;
+  const p = document.createElement('p');
+  p.className = 'text';
+  p.textContent = isLong && !expandedText[id] ? full.slice(0, TEXT_LIMIT).trimEnd() + '…' : full;
+
+  div.appendChild(h);
+  div.appendChild(meta);
+  div.appendChild(p);
+
+  if (isLong) {
+    const more = document.createElement('button');
+    more.className = 'show-more';
+    more.textContent = expandedText[id] ? 'Show less' : 'Show more';
+    more.onclick = function () {
+      expandedText[id] = !expandedText[id];
+      p.textContent = expandedText[id] ? full : full.slice(0, TEXT_LIMIT).trimEnd() + '…';
+      more.textContent = expandedText[id] ? 'Show less' : 'Show more';
+    };
+    div.appendChild(more);
+  }
+
+  const acts = document.createElement('div');
+  acts.className = 'actions';
+  const rb = document.createElement('button');
+  rb.className = 'green-btn';
+  rb.textContent = 'Reply';
+  rb.onclick = function () { toggleReply(id); };
+  const rp = document.createElement('button');
+  rp.className = 'green-btn';
+  rp.textContent = 'Report';
+  rp.onclick = function () { reportPost(id); };
+  acts.appendChild(rb);
+  acts.appendChild(rp);
+
+  const replies = document.createElement('div');
+  replies.id = 'replies-' + id;
+
+  const box = document.createElement('div');
+  box.id = 'replyBox-' + id;
+  box.style.display = openBoxes[id] ? 'block' : 'none';
+  box.style.marginTop = '10px';
+  const inp = document.createElement('input');
+  inp.id = 'replyInput-' + id;
+  inp.style.cssText = 'width:100%;padding:8px;box-sizing:border-box;margin-bottom:6px;';
+  inp.value = drafts[id] || '';
+  inp.oninput = function () { drafts[id] = inp.value; };
+  const send = document.createElement('button');
+  send.className = 'green-btn';
+  send.textContent = 'Send';
+  send.onclick = function () { addReply(id); };
+  box.appendChild(inp);
+  box.appendChild(send);
+
+  div.appendChild(acts);
+  div.appendChild(replies);
+  div.appendChild(box);
+  return div;
 }
 
 function toggleReply(id) {
   const box = document.getElementById("replyBox-" + id);
-  if (box) box.style.display = box.style.display === "none" ? "block" : "none";
+  if (!box) return;
+  const show = box.style.display === "none";
+  box.style.display = show ? "block" : "none";
+  openBoxes[id] = show;
 }
 
 function addReply(postId) {
   const user = getUser();
   const uid = getUid();
   if (!user || !uid) return alert("Login required");
-  if (/[.#$[\]]/.test(postId)) return;
+  if (BAD_KEY.test(postId)) return;
   const input = document.getElementById("replyInput-" + postId);
   if (!input) return;
   const text = input.value.trim().slice(0, 500);
@@ -308,30 +489,63 @@ function addReply(postId) {
     timestamp: Date.now()
   }).catch(function (e) { alert('Could not reply: ' + (e.message || e)); });
   input.value = "";
+  drafts[postId] = "";
 }
 
-function loadReplies(postId) {
+function attachReplies(postId) {
+  if (repliesListeners[postId]) return;
+  repliesListeners[postId] = true;
+  db.ref("replies/" + postId).limitToLast(50).on("value", function (snap) {
+    const arr = [];
+    snap.forEach(function (r) {
+      arr.push({ id: r.key, data: r.val() || {} });
+    });
+    repliesCache[postId] = arr;
+    renderReplies(postId);
+  });
+}
+
+function renderReplies(postId) {
   const container = document.getElementById("replies-" + postId);
   if (!container) return;
-  db.ref("replies/" + postId).off();
-  db.ref("replies/" + postId).limitToLast(50).on("value", snap => {
-    container.innerHTML = "";
-    snap.forEach(r => {
-      const reply = r.val() || {};
-      const div = document.createElement("div");
-      div.style.borderTop = "1px solid #ddd";
-      div.style.padding = "5px";
-      div.textContent = (reply.user || reply.creator || 'User') + ': ' + (reply.text || '');
-      container.appendChild(div);
-    });
+  const list = repliesCache[postId] || [];
+  const visible = expandedReplies[postId] ? list : list.slice(0, REPLY_PREVIEW);
+  container.innerHTML = "";
+
+  visible.forEach(function (r) {
+    const row = document.createElement("div");
+    row.className = "reply";
+    const txt = document.createElement("span");
+    txt.className = "reply-text";
+    txt.textContent = (r.data.user || r.data.creator || 'User') + ': ' + (r.data.text || '');
+    const rep = document.createElement("button");
+    rep.className = "reply-report";
+    rep.textContent = "Report";
+    rep.onclick = function () { reportReply(postId, r.id); };
+    row.appendChild(txt);
+    row.appendChild(rep);
+    container.appendChild(row);
   });
+
+  if (list.length > REPLY_PREVIEW) {
+    const toggle = document.createElement("button");
+    toggle.className = "show-more";
+    toggle.textContent = expandedReplies[postId]
+      ? "Show fewer replies"
+      : "Show " + (list.length - REPLY_PREVIEW) + " more repl" + (list.length - REPLY_PREVIEW === 1 ? "y" : "ies");
+    toggle.onclick = function () {
+      expandedReplies[postId] = !expandedReplies[postId];
+      renderReplies(postId);
+    };
+    container.appendChild(toggle);
+  }
 }
 
 function reportPost(postId) {
   const user = getUser();
   const uid = getUid();
   if (!user || !uid) return alert("Login required");
-  if (/[.#$[\]]/.test(postId)) return;
+  if (BAD_KEY.test(postId)) return;
   const reason = prompt("Why report? (max 200 chars)");
   if (!reason) return;
   db.ref("reports").push().set({
@@ -344,33 +558,87 @@ function reportPost(postId) {
     .catch(function (e) { alert('Report failed: ' + (e.message || e)); });
 }
 
+function reportReply(postId, replyId) {
+  const user = getUser();
+  const uid = getUid();
+  if (!user || !uid) return alert("Login required");
+  if (BAD_KEY.test(postId) || BAD_KEY.test(replyId)) return;
+  const reason = prompt("Why report this reply? (max 200 chars)");
+  if (!reason) return;
+  db.ref("reports").push().set({
+    postId: postId,
+    replyId: replyId,
+    reporter: user,
+    reporterUid: uid,
+    reason: String(reason).slice(0, 200),
+    timestamp: Date.now()
+  }).then(function () { alert("Reported!"); })
+    .catch(function (e) { alert('Report failed: ' + (e.message || e)); });
+}
+
+function buildReportCard(repId, rep) {
+  if (!rep.postId || BAD_KEY.test(rep.postId) || BAD_KEY.test(repId)) return Promise.resolve(null);
+
+  if (rep.replyId) {
+    if (BAD_KEY.test(rep.replyId)) return Promise.resolve(null);
+    return db.ref("replies/" + rep.postId + "/" + rep.replyId).once("value").then(function (replySnap) {
+      if (!replySnap.exists()) {
+        db.ref("reports/" + repId).remove().catch(function () {});
+        return null;
+      }
+      const reply = replySnap.val() || {};
+      const div = document.createElement("div");
+      div.className = "report-card";
+      const p0 = document.createElement('p'); p0.textContent = 'Type: Reply';
+      const p1 = document.createElement('p'); p1.textContent = 'Reporter: ' + (rep.reporter || '');
+      const p2 = document.createElement('p'); p2.textContent = 'Reason: ' + (rep.reason || '');
+      const p3 = document.createElement('p'); p3.textContent = 'Reply by ' + (reply.user || reply.creator || 'User') + ': ' + (reply.text || '');
+      const acts = document.createElement('div'); acts.className = 'report-actions';
+      const del = document.createElement('button'); del.className = 'green-btn'; del.textContent = 'Delete Reply';
+      del.onclick = function () { deleteReply(rep.postId, rep.replyId, repId); };
+      const dis = document.createElement('button'); dis.className = 'green-btn'; dis.style.background = '#ccc'; dis.textContent = 'Dismiss';
+      dis.onclick = function () { dismissReport(repId); };
+      acts.appendChild(del); acts.appendChild(dis);
+      div.appendChild(p0); div.appendChild(p1); div.appendChild(p2); div.appendChild(p3); div.appendChild(acts);
+      return div;
+    }).catch(function () { return null; });
+  }
+
+  return db.ref("posts/" + rep.postId).once("value").then(function (postSnap) {
+    if (!postSnap.exists()) {
+      db.ref("reports/" + repId).remove().catch(function () {});
+      return null;
+    }
+    const post = postSnap.val() || {};
+    const div = document.createElement("div");
+    div.className = "report-card";
+    const p0 = document.createElement('p'); p0.textContent = 'Type: Idea';
+    const p1 = document.createElement('p'); p1.textContent = 'Reporter: ' + (rep.reporter || '');
+    const p2 = document.createElement('p'); p2.textContent = 'Reason: ' + (rep.reason || '');
+    const p3 = document.createElement('p'); p3.textContent = 'Post: ' + (post.title || '');
+    const acts = document.createElement('div'); acts.className = 'report-actions';
+    const del = document.createElement('button'); del.className = 'green-btn'; del.textContent = 'Delete';
+    del.onclick = function () { deletePost(rep.postId, repId); };
+    const dis = document.createElement('button'); dis.className = 'green-btn'; dis.style.background = '#ccc'; dis.textContent = 'Dismiss';
+    dis.onclick = function () { dismissReport(repId); };
+    acts.appendChild(del); acts.appendChild(dis);
+    div.appendChild(p0); div.appendChild(p1); div.appendChild(p2); div.appendChild(p3); div.appendChild(acts);
+    return div;
+  }).catch(function () { return null; });
+}
+
 function loadReports() {
   if (localStorage.getItem('isAdmin') !== 'true') return;
   document.getElementById("adminReports").style.display = "block";
   const container = document.getElementById("reportsContainer");
-  db.ref("reports").limitToLast(100).on("value", snap => {
-    container.innerHTML = "";
-    snap.forEach(repSnap => {
-      const rep = repSnap.val() || {};
-      const repId = repSnap.key;
-      if (!rep.postId || /[.#$[\]]/.test(rep.postId) || /[.#$[\]]/.test(repId)) return;
-      db.ref("posts/" + rep.postId).once("value").then(postSnap => {
-        if (!postSnap.exists()) return;
-        const post = postSnap.val() || {};
-        const div = document.createElement("div");
-        div.className = "report-card";
-        var p1 = document.createElement('p'); p1.textContent = 'Reporter: ' + (rep.reporter || '');
-        var p2 = document.createElement('p'); p2.textContent = 'Reason: ' + (rep.reason || '');
-        var p3 = document.createElement('p'); p3.textContent = 'Post: ' + (post.title || '');
-        var acts = document.createElement('div'); acts.className = 'report-actions';
-        var del = document.createElement('button'); del.className = 'green-btn'; del.textContent = 'Delete';
-        del.onclick = (function (pid, rid) { return function () { deletePost(pid, rid); }; })(rep.postId, repId);
-        var dis = document.createElement('button'); dis.className = 'green-btn'; dis.style.background = '#ccc'; dis.textContent = 'Dismiss';
-        dis.onclick = (function (rid) { return function () { dismissReport(rid); }; })(repId);
-        acts.appendChild(del); acts.appendChild(dis);
-        div.appendChild(p1); div.appendChild(p2); div.appendChild(p3); div.appendChild(acts);
-        container.appendChild(div);
-      });
+  db.ref("reports").limitToLast(100).on("value", function (snap) {
+    const reps = [];
+    snap.forEach(function (repSnap) {
+      reps.push({ id: repSnap.key, data: repSnap.val() || {} });
+    });
+    Promise.all(reps.map(function (r) { return buildReportCard(r.id, r.data); })).then(function (cards) {
+      container.innerHTML = "";
+      cards.forEach(function (c) { if (c) container.appendChild(c); });
     });
   }, function () {
     container.textContent = 'Cannot load reports (admin claim required).';
@@ -379,16 +647,24 @@ function loadReports() {
 
 function deletePost(postId, reportId) {
   if (localStorage.getItem('isAdmin') !== 'true') { alert('Admin only.'); return; }
-  if (/[.#$[\]]/.test(postId) || /[.#$[\]]/.test(reportId)) return;
+  if (BAD_KEY.test(postId) || BAD_KEY.test(reportId)) return;
   if (!confirm('Delete this post and its replies?')) return;
   db.ref("posts/" + postId).remove().catch(function (e) { alert('Delete failed (admin claim required): ' + e.message); });
   db.ref("replies/" + postId).remove();
   db.ref("reports/" + reportId).remove();
 }
 
+function deleteReply(postId, replyId, reportId) {
+  if (localStorage.getItem('isAdmin') !== 'true') { alert('Admin only.'); return; }
+  if (BAD_KEY.test(postId) || BAD_KEY.test(replyId) || BAD_KEY.test(reportId)) return;
+  if (!confirm('Delete this reply?')) return;
+  db.ref("replies/" + postId + "/" + replyId).remove().catch(function (e) { alert('Delete failed (admin claim required): ' + e.message); });
+  db.ref("reports/" + reportId).remove();
+}
+
 function dismissReport(reportId) {
   if (localStorage.getItem('isAdmin') !== 'true') { alert('Admin only.'); return; }
-  if (/[.#$[\]]/.test(reportId)) return;
+  if (BAD_KEY.test(reportId)) return;
   db.ref("reports/" + reportId).remove().catch(function (e) { alert('Dismiss failed: ' + e.message); });
 }
 </script>
