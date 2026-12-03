@@ -27,6 +27,32 @@ nav a:hover { color:#11AD36; }
   transition:0.2s;
 }
 .green-btn:hover { background:#0E8E2C; }
+.gray-btn {
+  background:#ccc;
+  color:#222;
+  border:none;
+  padding:10px 18px;
+  border-radius:8px;
+  cursor:pointer;
+  font-weight:bold;
+  font-size:1em;
+  transition:0.2s;
+}
+.gray-btn:hover { background:#bbb; }
+.like-btn {
+  background:white;
+  color:#11AD36;
+  border:2px solid #11AD36;
+  padding:8px 16px;
+  border-radius:8px;
+  cursor:pointer;
+  font-weight:bold;
+  font-size:1em;
+  transition:0.2s;
+}
+.like-btn:hover { background:#e9f9ed; }
+.like-btn.liked { background:#11AD36; color:white; }
+.like-btn.liked:hover { background:#0E8E2C; }
 .main-container { max-width:900px; margin:40px auto; padding:0 20px; }
 .center-message { text-align:center; margin-top:100px; font-size:1.8em; font-weight:bold; color:#555; }
 .idea-input {
@@ -44,6 +70,7 @@ nav a:hover { color:#11AD36; }
   border:1px solid #ccc;
   margin-bottom:10px;
   resize:none;
+  box-sizing:border-box;
 }
 .idea {
   background:white;
@@ -57,6 +84,7 @@ nav a:hover { color:#11AD36; }
 .idea .text { white-space:pre-wrap; word-break:break-word; margin:0 0 6px 0; }
 .idea .actions {
   display:flex;
+  flex-wrap:wrap;
   gap:10px;
   margin-top:10px;
 }
@@ -70,6 +98,21 @@ nav a:hover { color:#11AD36; }
   font-size:0.9em;
 }
 .show-more:hover { text-decoration:underline; }
+.edit-box input,
+.edit-box textarea {
+  width:100%;
+  padding:8px;
+  border-radius:8px;
+  border:1px solid #ccc;
+  margin-bottom:8px;
+  box-sizing:border-box;
+  font-family:inherit;
+  font-size:1em;
+  resize:vertical;
+}
+.edit-actions { display:flex; gap:8px; margin-bottom:6px; }
+.edit-actions .green-btn,
+.edit-actions .gray-btn { padding:6px 14px; font-size:0.9em; }
 .reply {
   border-top:1px solid #ddd;
   padding:6px 5px;
@@ -79,7 +122,8 @@ nav a:hover { color:#11AD36; }
   gap:10px;
 }
 .reply-text { flex:1; word-break:break-word; white-space:pre-wrap; }
-.reply-report {
+.reply-actions { display:flex; gap:4px; }
+.reply-btn {
   background:none;
   border:none;
   color:#aaa;
@@ -87,7 +131,8 @@ nav a:hover { color:#11AD36; }
   font-size:0.8em;
   padding:2px 4px;
 }
-.reply-report:hover { color:#d9534f; }
+.reply-btn:hover { color:#11AD36; }
+.reply-btn.reply-report:hover { color:#d9534f; }
 #adminReports {
   background:#fff;
   padding:20px;
@@ -140,7 +185,7 @@ nav a:hover { color:#11AD36; }
       <button class="green-btn" onclick="addIdea()">Add Idea</button>
     </div>
 
-    <div class="actions" style="margin-bottom:20px;">
+    <div class="actions" style="margin-bottom:20px; display:flex; gap:10px;">
       <button class="green-btn" onclick="sortIdeas('likes')">Sort by Likes</button>
       <button class="green-btn" onclick="sortIdeas('newest')">Sort by Newest</button>
     </div>
@@ -178,6 +223,7 @@ const REPLY_PREVIEW = 3;
 const BAD_KEY = /[.#$[\]]/;
 
 let postsCache = [];
+let likesCache = {};
 let sortMode = 'newest';
 let postsListenerAttached = false;
 const repliesCache = {};
@@ -186,6 +232,8 @@ const expandedText = {};
 const expandedReplies = {};
 const openBoxes = {};
 const drafts = {};
+const editingPosts = {};
+const editingReplies = {};
 
 function getUid() {
   try { if (window.firebaseAuth && firebaseAuth.currentUser) return firebaseAuth.currentUser.uid; } catch (e) {}
@@ -297,6 +345,21 @@ function isBlocked(text = "") {
   return matchTokens(splitTokens(leet), true);
 }
 
+function keepFocus(fn) {
+  const a = document.activeElement;
+  const id = a && a.id ? a.id : null;
+  const s = id && typeof a.selectionStart === 'number' ? a.selectionStart : null;
+  const e = id && typeof a.selectionEnd === 'number' ? a.selectionEnd : null;
+  fn();
+  if (id) {
+    const el = document.getElementById(id);
+    if (el && el !== document.activeElement) {
+      el.focus();
+      if (s !== null) { try { el.setSelectionRange(s, e); } catch (x) {} }
+    }
+  }
+}
+
 function updateHeader() {
   const user = getUser();
   const authDiv = document.getElementById("authButtons");
@@ -359,9 +422,32 @@ function sortIdeas(mode) {
   renderPosts();
 }
 
+function likeCount(id) {
+  const m = likesCache[id];
+  return m && typeof m === 'object' ? Object.keys(m).length : 0;
+}
+
+function hasLiked(id) {
+  const uid = getUid();
+  return !!(uid && likesCache[id] && likesCache[id][uid]);
+}
+
+function toggleLike(id) {
+  const uid = getUid();
+  if (!uid || !getUser()) return alert("Login required");
+  if (BAD_KEY.test(id) || BAD_KEY.test(uid)) return;
+  const ref = db.ref("postLikes/" + id + "/" + uid);
+  const op = hasLiked(id) ? ref.remove() : ref.set(true);
+  op.catch(function (e) { alert('Like failed: ' + (e.message || e)); });
+}
+
 function loadPosts() {
   if (postsListenerAttached) return;
   postsListenerAttached = true;
+  db.ref("postLikes").on("value", function (snap) {
+    likesCache = snap.val() || {};
+    renderPosts();
+  }, function () {});
   db.ref("posts").limitToLast(100).on("value", function (snap) {
     postsCache = [];
     snap.forEach(function (postSnap) {
@@ -379,63 +465,151 @@ function renderPosts() {
   const list = postsCache.slice();
   if (sortMode === 'likes') {
     list.sort(function (a, b) {
-      return (Number(b.data.likes) || 0) - (Number(a.data.likes) || 0) || (b.data.timestamp || 0) - (a.data.timestamp || 0);
+      return likeCount(b.id) - likeCount(a.id) || (b.data.timestamp || 0) - (a.data.timestamp || 0);
     });
   } else {
     list.sort(function (a, b) { return (b.data.timestamp || 0) - (a.data.timestamp || 0); });
   }
-  container.innerHTML = "";
-  list.forEach(function (item) {
-    container.appendChild(buildPost(item.id, item.data));
-    attachReplies(item.id);
-    renderReplies(item.id);
+  keepFocus(function () {
+    container.innerHTML = "";
+    list.forEach(function (item) {
+      container.appendChild(buildPost(item.id, item.data));
+      attachReplies(item.id);
+      renderReplies(item.id);
+    });
   });
 }
 
+function buildPostEditor(id) {
+  const st = editingPosts[id];
+  const wrap = document.createElement('div');
+  wrap.className = 'edit-box';
+
+  const t = document.createElement('input');
+  t.type = 'text';
+  t.id = 'editTitle-' + id;
+  t.maxLength = 80;
+  t.value = st.title;
+  t.oninput = function () { st.title = t.value; };
+
+  const d = document.createElement('textarea');
+  d.id = 'editText-' + id;
+  d.rows = 4;
+  d.maxLength = 1000;
+  d.value = st.text;
+  d.oninput = function () { st.text = d.value; };
+
+  const row = document.createElement('div');
+  row.className = 'edit-actions';
+  const save = document.createElement('button');
+  save.className = 'green-btn';
+  save.textContent = 'Save';
+  save.onclick = function () { savePostEdit(id); };
+  const cancel = document.createElement('button');
+  cancel.className = 'gray-btn';
+  cancel.textContent = 'Cancel';
+  cancel.onclick = function () { delete editingPosts[id]; renderPosts(); };
+  row.appendChild(save);
+  row.appendChild(cancel);
+
+  wrap.appendChild(t);
+  wrap.appendChild(d);
+  wrap.appendChild(row);
+  return wrap;
+}
+
+function startPostEdit(id, post) {
+  editingPosts[id] = { title: String(post.title || ''), text: String(post.text || '') };
+  renderPosts();
+}
+
+function savePostEdit(id) {
+  const st = editingPosts[id];
+  const uid = getUid();
+  if (!st || !uid) return alert("Login required");
+  if (BAD_KEY.test(id)) return;
+  const title = st.title.trim().slice(0, 80);
+  const text = st.text.trim().slice(0, 1000);
+  if (!title || !text) return alert("Fill all fields");
+  if (isBlocked(title) || isBlocked(text) || isBlocked(title + " " + text)) return alert("Blocked content detected");
+  db.ref("posts/" + id).update({
+    title: title,
+    text: text,
+    edited: Date.now()
+  }).then(function () {
+    delete editingPosts[id];
+    renderPosts();
+  }).catch(function (e) { alert('Could not save: ' + (e.message || e)); });
+}
+
 function buildPost(id, post) {
+  const uid = getUid();
+  const isOwner = !!uid && post.creatorUid === uid;
   const div = document.createElement("div");
   div.className = "idea";
 
-  const h = document.createElement('h3');
-  h.textContent = post.title || 'Untitled';
+  if (editingPosts[id]) {
+    div.appendChild(buildPostEditor(id));
+  } else {
+    const h = document.createElement('h3');
+    h.textContent = post.title || 'Untitled';
 
-  const meta = document.createElement('div');
-  meta.className = 'meta';
-  meta.textContent = 'By ' + (post.user || post.creator || 'Anonymous');
+    const meta = document.createElement('div');
+    meta.className = 'meta';
+    meta.textContent = 'By ' + (post.user || post.creator || 'Anonymous') + (post.edited ? ' · edited' : '');
 
-  const full = String(post.text || '');
-  const isLong = full.length > TEXT_LIMIT;
-  const p = document.createElement('p');
-  p.className = 'text';
-  p.textContent = isLong && !expandedText[id] ? full.slice(0, TEXT_LIMIT).trimEnd() + '…' : full;
+    const full = String(post.text || '');
+    const isLong = full.length > TEXT_LIMIT;
+    const p = document.createElement('p');
+    p.className = 'text';
+    p.textContent = isLong && !expandedText[id] ? full.slice(0, TEXT_LIMIT).trimEnd() + '…' : full;
 
-  div.appendChild(h);
-  div.appendChild(meta);
-  div.appendChild(p);
+    div.appendChild(h);
+    div.appendChild(meta);
+    div.appendChild(p);
 
-  if (isLong) {
-    const more = document.createElement('button');
-    more.className = 'show-more';
-    more.textContent = expandedText[id] ? 'Show less' : 'Show more';
-    more.onclick = function () {
-      expandedText[id] = !expandedText[id];
-      p.textContent = expandedText[id] ? full : full.slice(0, TEXT_LIMIT).trimEnd() + '…';
+    if (isLong) {
+      const more = document.createElement('button');
+      more.className = 'show-more';
       more.textContent = expandedText[id] ? 'Show less' : 'Show more';
-    };
-    div.appendChild(more);
+      more.onclick = function () {
+        expandedText[id] = !expandedText[id];
+        p.textContent = expandedText[id] ? full : full.slice(0, TEXT_LIMIT).trimEnd() + '…';
+        more.textContent = expandedText[id] ? 'Show less' : 'Show more';
+      };
+      div.appendChild(more);
+    }
   }
 
   const acts = document.createElement('div');
   acts.className = 'actions';
+
+  const liked = hasLiked(id);
+  const lb = document.createElement('button');
+  lb.className = 'like-btn' + (liked ? ' liked' : '');
+  lb.textContent = (liked ? '♥ ' : '♡ ') + likeCount(id);
+  lb.title = liked ? 'Remove like' : 'Like';
+  lb.onclick = function () { toggleLike(id); };
+  acts.appendChild(lb);
+
   const rb = document.createElement('button');
   rb.className = 'green-btn';
   rb.textContent = 'Reply';
   rb.onclick = function () { toggleReply(id); };
+  acts.appendChild(rb);
+
+  if (isOwner && !editingPosts[id]) {
+    const eb = document.createElement('button');
+    eb.className = 'green-btn';
+    eb.textContent = 'Edit';
+    eb.onclick = function () { startPostEdit(id, post); };
+    acts.appendChild(eb);
+  }
+
   const rp = document.createElement('button');
   rp.className = 'green-btn';
   rp.textContent = 'Report';
   rp.onclick = function () { reportPost(id); };
-  acts.appendChild(rb);
   acts.appendChild(rp);
 
   const replies = document.createElement('div');
@@ -505,40 +679,118 @@ function attachReplies(postId) {
   });
 }
 
+function buildReplyEditor(postId, replyId) {
+  const key = postId + '/' + replyId;
+  const st = editingReplies[key];
+  const wrap = document.createElement('div');
+  wrap.className = 'edit-box';
+  wrap.style.flex = '1';
+
+  const inp = document.createElement('input');
+  inp.type = 'text';
+  inp.id = 'editReply-' + postId + '-' + replyId;
+  inp.maxLength = 500;
+  inp.value = st.text;
+  inp.oninput = function () { st.text = inp.value; };
+
+  const row = document.createElement('div');
+  row.className = 'edit-actions';
+  const save = document.createElement('button');
+  save.className = 'green-btn';
+  save.textContent = 'Save';
+  save.onclick = function () { saveReplyEdit(postId, replyId); };
+  const cancel = document.createElement('button');
+  cancel.className = 'gray-btn';
+  cancel.textContent = 'Cancel';
+  cancel.onclick = function () { delete editingReplies[key]; renderReplies(postId); };
+  row.appendChild(save);
+  row.appendChild(cancel);
+
+  wrap.appendChild(inp);
+  wrap.appendChild(row);
+  return wrap;
+}
+
+function saveReplyEdit(postId, replyId) {
+  const key = postId + '/' + replyId;
+  const st = editingReplies[key];
+  const uid = getUid();
+  if (!st || !uid) return alert("Login required");
+  if (BAD_KEY.test(postId) || BAD_KEY.test(replyId)) return;
+  const text = st.text.trim().slice(0, 500);
+  if (!text) return alert("Reply cannot be empty");
+  if (isBlocked(text)) return alert("Blocked content");
+  db.ref("replies/" + postId + "/" + replyId).update({
+    text: text,
+    edited: Date.now()
+  }).then(function () {
+    delete editingReplies[key];
+    renderReplies(postId);
+  }).catch(function (e) { alert('Could not save: ' + (e.message || e)); });
+}
+
 function renderReplies(postId) {
   const container = document.getElementById("replies-" + postId);
   if (!container) return;
+  const uid = getUid();
   const list = repliesCache[postId] || [];
   const visible = expandedReplies[postId] ? list : list.slice(0, REPLY_PREVIEW);
-  container.innerHTML = "";
 
-  visible.forEach(function (r) {
-    const row = document.createElement("div");
-    row.className = "reply";
-    const txt = document.createElement("span");
-    txt.className = "reply-text";
-    txt.textContent = (r.data.user || r.data.creator || 'User') + ': ' + (r.data.text || '');
-    const rep = document.createElement("button");
-    rep.className = "reply-report";
-    rep.textContent = "Report";
-    rep.onclick = function () { reportReply(postId, r.id); };
-    row.appendChild(txt);
-    row.appendChild(rep);
-    container.appendChild(row);
+  keepFocus(function () {
+    container.innerHTML = "";
+
+    visible.forEach(function (r) {
+      const key = postId + '/' + r.id;
+      const row = document.createElement("div");
+      row.className = "reply";
+
+      if (editingReplies[key]) {
+        row.appendChild(buildReplyEditor(postId, r.id));
+      } else {
+        const txt = document.createElement("span");
+        txt.className = "reply-text";
+        txt.textContent = (r.data.user || r.data.creator || 'User') + ': ' + (r.data.text || '') + (r.data.edited ? ' (edited)' : '');
+
+        const acts = document.createElement("div");
+        acts.className = "reply-actions";
+
+        if (uid && r.data.creatorUid === uid) {
+          const eb = document.createElement("button");
+          eb.className = "reply-btn";
+          eb.textContent = "Edit";
+          eb.onclick = function () {
+            editingReplies[key] = { text: String(r.data.text || '') };
+            renderReplies(postId);
+          };
+          acts.appendChild(eb);
+        }
+
+        const rep = document.createElement("button");
+        rep.className = "reply-btn reply-report";
+        rep.textContent = "Report";
+        rep.onclick = function () { reportReply(postId, r.id); };
+        acts.appendChild(rep);
+
+        row.appendChild(txt);
+        row.appendChild(acts);
+      }
+
+      container.appendChild(row);
+    });
+
+    if (list.length > REPLY_PREVIEW) {
+      const toggle = document.createElement("button");
+      toggle.className = "show-more";
+      toggle.textContent = expandedReplies[postId]
+        ? "Show fewer replies"
+        : "Show " + (list.length - REPLY_PREVIEW) + " more repl" + (list.length - REPLY_PREVIEW === 1 ? "y" : "ies");
+      toggle.onclick = function () {
+        expandedReplies[postId] = !expandedReplies[postId];
+        renderReplies(postId);
+      };
+      container.appendChild(toggle);
+    }
   });
-
-  if (list.length > REPLY_PREVIEW) {
-    const toggle = document.createElement("button");
-    toggle.className = "show-more";
-    toggle.textContent = expandedReplies[postId]
-      ? "Show fewer replies"
-      : "Show " + (list.length - REPLY_PREVIEW) + " more repl" + (list.length - REPLY_PREVIEW === 1 ? "y" : "ies");
-    toggle.onclick = function () {
-      expandedReplies[postId] = !expandedReplies[postId];
-      renderReplies(postId);
-    };
-    container.appendChild(toggle);
-  }
 }
 
 function reportPost(postId) {
@@ -651,6 +903,7 @@ function deletePost(postId, reportId) {
   if (!confirm('Delete this post and its replies?')) return;
   db.ref("posts/" + postId).remove().catch(function (e) { alert('Delete failed (admin claim required): ' + e.message); });
   db.ref("replies/" + postId).remove();
+  db.ref("postLikes/" + postId).remove();
   db.ref("reports/" + reportId).remove();
 }
 
