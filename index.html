@@ -42,6 +42,8 @@
     .requests-list { list-style:none; padding:0; margin:0 0 6px 0; }
     .btn-req-accept { background:#11AD36; color:#fff; border:none; border-radius:6px; padding:4px 10px; font-size:12px; font-weight:bold; cursor:pointer; margin-right:4px; }
     .btn-req-decline { background:#fff; color:#d9534f; border:1px solid #d9534f; border-radius:6px; padding:3px 10px; font-size:12px; font-weight:bold; cursor:pointer; }
+    .launch-toast { position:fixed; bottom:20px; left:50%; transform:translateX(-50%); background:#333; color:#fff; padding:12px 18px; border-radius:8px; font-size:13px; max-width:420px; text-align:center; box-shadow:0 4px 16px rgba(0,0,0,0.3); z-index:9999; display:none; }
+    .launch-toast button { background:none; border:none; color:#11AD36; font-weight:bold; cursor:pointer; margin-left:8px; font-size:13px; }
   </style>
 </head>
 <body>
@@ -99,6 +101,11 @@
     </aside>
   </div>
 
+  <div id="launchToast" class="launch-toast">
+    <span>Nothing opened? Make sure DynaDuck is installed, then press Play again and allow the prompt.</span>
+    <button onclick="hideLaunchToast()">OK</button>
+  </div>
+
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-app.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-auth.js"></script>
   <script src="https://www.gstatic.com/firebasejs/8.10.0/firebase-database.js"></script>
@@ -145,6 +152,9 @@
     function getDb() { return window.firebaseDb || (typeof firebase !== 'undefined' ? firebase.database() : null); }
     function getAuth() { return window.firebaseAuth || (typeof firebase !== 'undefined' ? firebase.auth() : null); }
     var allGames = {};
+    var cachedAvatar = null;
+    var cachedAvatarUid = null;
+    var launchToastTimer = null;
 
     function currentUid() {
       try { var a = getAuth(); if (a && a.currentUser) return a.currentUser.uid; } catch (e) {}
@@ -602,7 +612,48 @@
       });
       return parts.join(',');
     }
+    function preloadAvatar() {
+      var uid = currentUid();
+      var db = getDb();
+      if (!uid || !db) return;
+      if (cachedAvatar && cachedAvatarUid === uid) return;
+      db.ref('users/' + uid + '/colors').once('value').then(function (snap) {
+        cachedAvatar = avatarToString(snap.val() || {});
+        cachedAvatarUid = uid;
+      }).catch(function () {
+        cachedAvatar = avatarToString({});
+        cachedAvatarUid = uid;
+      });
+    }
 
+    function hideLaunchToast() {
+      var t = document.getElementById('launchToast');
+      if (t) t.style.display = 'none';
+      if (launchToastTimer) { clearTimeout(launchToastTimer); launchToastTimer = null; }
+    }
+    function openProtocolUrl(url) {
+      var handled = false;
+      function onLeave() { handled = true; }
+      window.addEventListener('blur', onLeave, { once: true });
+      document.addEventListener('visibilitychange', onLeave, { once: true });
+
+      var a = document.createElement('a');
+      a.href = url;
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { if (a.parentNode) a.parentNode.removeChild(a); }, 1000);
+
+      if (launchToastTimer) clearTimeout(launchToastTimer);
+      launchToastTimer = setTimeout(function () {
+        window.removeEventListener('blur', onLeave);
+        document.removeEventListener('visibilitychange', onLeave);
+        if (!handled) {
+          var t = document.getElementById('launchToast');
+          if (t) t.style.display = 'block';
+        }
+      }, 2500);
+    }
     function launchGame(key) {
       if (!key || /[.#$[\]]/.test(key)) { alert('Invalid place.'); return; }
       var game = allGames[key];
@@ -618,35 +669,21 @@
       }
       recordRecent(key);
 
-      var mapBlob = new Blob([mapData], { type: 'application/octet-stream' });
-      var mapUrl = URL.createObjectURL(mapBlob);
-
-      var username = currentUsername();
       var title = game.title || 'Untitled';
+      var username = currentUsername();
+      var finalUrl = 'dynaduck://launch?gameId=' + encodeURIComponent(key) + '&title=' + encodeURIComponent(title);
 
-      if (!currentUid()) {
-        var finalUrl = 'dynaduck://launch?mapUrl=' + encodeURIComponent(mapUrl) + '&title=' + encodeURIComponent(title);
-        window.location.href = finalUrl;
-        return;
+      try {
+        var mapBlob = new Blob([mapData], { type: 'application/octet-stream' });
+        finalUrl += '&mapUrl=' + encodeURIComponent(URL.createObjectURL(mapBlob));
+      } catch (e) {}
+
+      if (currentUid()) {
+        finalUrl += '&username=' + encodeURIComponent(username);
+        finalUrl += '&avatar=' + encodeURIComponent(cachedAvatar || avatarToString({}));
       }
 
-      var db = getDb();
-      if (!db) {
-        var finalUrl = 'dynaduck://launch?mapUrl=' + encodeURIComponent(mapUrl) + '&title=' + encodeURIComponent(title) + '&username=' + encodeURIComponent(username);
-        window.location.href = finalUrl;
-        return;
-      }
-
-      db.ref('users/' + currentUid()).once('value', function (snapshot) {
-        var profile = snapshot.val() || {};
-        var colors = profile.colors || {};
-        var avatar = avatarToString(colors);
-        var finalUrl = 'dynaduck://launch?mapUrl=' + encodeURIComponent(mapUrl) + '&title=' + encodeURIComponent(title) + '&username=' + encodeURIComponent(username) + '&avatar=' + encodeURIComponent(avatar);
-        window.location.href = finalUrl;
-      }, function () {
-        var finalUrl = 'dynaduck://launch?mapUrl=' + encodeURIComponent(mapUrl) + '&title=' + encodeURIComponent(title) + '&username=' + encodeURIComponent(username);
-        window.location.href = finalUrl;
-      });
+      openProtocolUrl(finalUrl);
     }
 
     document.addEventListener('DOMContentLoaded', function () {
@@ -654,6 +691,8 @@
       loadMOTD();
       loadGames();
       loadFriendsList();
+      preloadAvatar();
+      setTimeout(preloadAvatar, 1500);
     });
   </script>
 
