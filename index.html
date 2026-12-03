@@ -357,11 +357,23 @@
 
       container.innerHTML = '<div class="add-friend-box"><input type="text" id="friendNameInput" class="add-friend-input" placeholder="Username..."><button class="btn-add-friend" onclick="sendFriendRequest()">Add</button></div><div id="requestsSection" style="display:none;"><div class="subtitle">Friend Requests</div><ul class="requests-list" id="requestsUl"></ul></div><div class="subtitle">Friends</div><ul class="friends-list" id="friendsUl"><li style="font-size:12px;color:#666;">Loading friends...</li></ul>';
 
-      db.ref('users/' + uid + '/friends').once('value').then(function (snapshot) {
+      var friendsRef = db.ref('users/' + uid + '/friends');
+      var requestsRef = db.ref('users/' + uid + '/friendRequests');
+      friendsRef.off();
+      requestsRef.off();
+
+      friendsRef.on('value', function (snapshot) {
         renderFriendsData(snapshot.val() || {});
+      }, function () {
+        var ul = document.getElementById('friendsUl');
+        if (ul) ul.textContent = 'Could not load friends.';
       });
-      db.ref('users/' + uid + '/friendRequests').once('value').then(function (snapshot) {
+
+      requestsRef.on('value', function (snapshot) {
         renderRequests(snapshot.val() || {});
+      }, function () {
+        var section = document.getElementById('requestsSection');
+        if (section) section.style.display = 'none';
       });
     }
 
@@ -372,7 +384,7 @@
 
       var friendList = [];
       if (friendsData && typeof friendsData === 'object') {
-        friendList = Object.keys(friendsData).filter(function (n) { return /^[A-Za-z0-9_]{3,15}$/.test(n); });
+        friendList = Object.keys(friendsData).filter(function (n) { return /^[A-Za-z0-9_]{3,15}$/.test(n) && friendsData[n]; });
       }
 
       if (!friendList.length) {
@@ -401,10 +413,11 @@
 
       var requestList = [];
       if (requestsData && typeof requestsData === 'object') {
-        requestList = Object.keys(requestsData).filter(function (n) { return /^[A-Za-z0-9_]{3,15}$/.test(n); });
+        requestList = Object.keys(requestsData).filter(function (n) { return /^[A-Za-z0-9_]{3,15}$/.test(n) && requestsData[n]; });
       }
 
       if (!requestList.length) {
+        requestsUl.textContent = '';
         section.style.display = 'none';
         return;
       }
@@ -455,98 +468,112 @@
         return;
       }
 
-      var targetUid = await getUidFromUsername(friendName);
-      if (!targetUid) {
-        alert('That user does not exist.');
-        return;
-      }
-
-      var existingFriendSnap = await db.ref('users/' + uid + '/friends/' + friendName).once('value');
-      if (existingFriendSnap.val()) {
-        alert('You are already friends with ' + friendName + '!');
-        return;
-      }
-
-      var incomingSnap = await db.ref('users/' + uid + '/friendRequests/' + friendName).once('value');
-      if (incomingSnap.val()) {
-        acceptFriendRequest(friendName);
-        return;
-      }
-
-      var outgoingSnap = await db.ref('users/' + uid + '/outgoingRequests/' + friendName).once('value');
-      if (outgoingSnap.val()) {
-        alert('Friend request already sent.');
-        return;
-      }
-
-      var timestamp = Date.now();
-      await db.ref('users/' + uid + '/outgoingRequests/' + friendName).set(timestamp);
       try {
-        await db.ref('users/' + targetUid + '/friendRequests/' + currentUserName).set(timestamp);
-        if (friendInput) friendInput.value = '';
-        alert('Friend request sent to ' + friendName + '!');
+        var targetUid = await getUidFromUsername(friendName);
+        if (!targetUid) {
+          alert('That user does not exist.');
+          return;
+        }
+
+        var existingFriendSnap = await db.ref('users/' + uid + '/friends/' + friendName).once('value');
+        if (existingFriendSnap.val()) {
+          alert('You are already friends with ' + friendName + '!');
+          return;
+        }
+
+        var incomingSnap = await db.ref('users/' + uid + '/friendRequests/' + friendName).once('value');
+        if (incomingSnap.val()) {
+          acceptFriendRequest(friendName);
+          return;
+        }
+
+        var outgoingSnap = await db.ref('users/' + uid + '/outgoingRequests/' + friendName).once('value');
+        if (outgoingSnap.val()) {
+          alert('Friend request already sent.');
+          return;
+        }
+
+        var timestamp = Date.now();
+        await db.ref('users/' + uid + '/outgoingRequests/' + friendName).set(timestamp);
+        try {
+          await db.ref('users/' + targetUid + '/friendRequests/' + currentUserName).set(timestamp);
+          if (friendInput) friendInput.value = '';
+          alert('Friend request sent to ' + friendName + '!');
+        } catch (error) {
+          await db.ref('users/' + uid + '/outgoingRequests/' + friendName).remove();
+          alert('Failed to send request: ' + (error.message || error));
+        }
       } catch (error) {
-        await db.ref('users/' + uid + '/outgoingRequests/' + friendName).remove();
-        alert('Failed to send request: ' + error.message);
+        alert('Friend request failed: ' + (error.message || error));
       }
     }
+
     async function acceptFriendRequest(fromName) {
-  var uid = currentUid();
-  var currentUserName = currentUsername();
-  var db = getDb();
-  if (!uid || !currentUserName || !db) return;
-  if (/[.#$[\]/]/.test(fromName)) return;
+      var uid = currentUid();
+      var currentUserName = currentUsername();
+      var db = getDb();
+      if (!uid || !currentUserName || !db) return;
+      if (/[.#$[\]/]/.test(fromName)) return;
 
-  var targetUid = await getUidFromUsername(fromName);
-  if (!targetUid) return;
+      try {
+        var targetUid = await getUidFromUsername(fromName);
+        if (!targetUid) {
+          alert('That user no longer exists.');
+          await db.ref('users/' + uid + '/friendRequests/' + fromName).remove();
+          return;
+        }
 
-  var updates = {};
-  updates['users/' + uid + '/friends/' + fromName] = true;
-  updates['users/' + targetUid + '/friends/' + currentUserName] = true;
-  updates['users/' + uid + '/friendRequests/' + fromName] = null;
-  updates['users/' + targetUid + '/outgoingRequests/' + currentUserName] = null;
+        var updates = {};
+        updates['users/' + uid + '/friends/' + fromName] = true;
+        updates['users/' + targetUid + '/friends/' + currentUserName] = true;
+        updates['users/' + uid + '/friendRequests/' + fromName] = null;
+        updates['users/' + targetUid + '/outgoingRequests/' + currentUserName] = null;
 
-  try {
-    await db.ref('users/' + uid).update(updates);
-    loadFriendsList();
-    alert('You are now friends with ' + fromName + '!');
-  } catch (error) {
-    alert('Failed to accept request: ' + error.message);
-  }
-}
-
-function declineFriendRequest(fromName) {
-  var uid = currentUid();
-  var db = getDb();
-  if (!uid || !db) return;
-  if (/[.#$[\]/]/.test(fromName)) return;
-  var updates = {};
-  updates['users/' + uid + '/friendRequests/' + fromName] = null;
-  getUidFromUsername(fromName).then(function (targetUid) {
-    if (targetUid) {
-      updates['users/' + targetUid + '/outgoingRequests/' + currentUsername()] = null;
-      db.ref('users/' + uid).update(updates);
+        await db.ref().update(updates);
+        alert('You are now friends with ' + fromName + '!');
+      } catch (error) {
+        alert('Failed to accept request: ' + (error.message || error));
+      }
     }
-  });
-  loadFriendsList();
-}
 
-function removeFriend(friendName) {
-  if (!friendName || /[.#$[\]/]/.test(friendName)) return;
-  if (!confirm('Remove ' + friendName + ' from your friends list?')) return;
-  var uid = currentUid();
-  var db = getDb();
-  if (!uid || !db) return;
+    async function declineFriendRequest(fromName) {
+      var uid = currentUid();
+      var db = getDb();
+      if (!uid || !db) return;
+      if (/[.#$[\]/]/.test(fromName)) return;
 
-  getUidFromUsername(friendName).then(function (targetUid) {
-    if (!targetUid) return;
-    var updates = {};
-    updates['users/' + uid + '/friends/' + friendName] = null;
-    updates['users/' + targetUid + '/friends/' + currentUsername()] = null;
-    db.ref('users/' + uid).update(updates);
-  });
-  loadFriendsList();
-}
+      try {
+        var updates = {};
+        updates['users/' + uid + '/friendRequests/' + fromName] = null;
+        var targetUid = await getUidFromUsername(fromName);
+        if (targetUid) {
+          updates['users/' + targetUid + '/outgoingRequests/' + currentUsername()] = null;
+        }
+        await db.ref().update(updates);
+      } catch (error) {
+        alert('Failed to decline request: ' + (error.message || error));
+      }
+    }
+
+    async function removeFriend(friendName) {
+      if (!friendName || /[.#$[\]/]/.test(friendName)) return;
+      if (!confirm('Remove ' + friendName + ' from your friends list?')) return;
+      var uid = currentUid();
+      var db = getDb();
+      if (!uid || !db) return;
+
+      try {
+        var updates = {};
+        updates['users/' + uid + '/friends/' + friendName] = null;
+        var targetUid = await getUidFromUsername(friendName);
+        if (targetUid) {
+          updates['users/' + targetUid + '/friends/' + currentUsername()] = null;
+        }
+        await db.ref().update(updates);
+      } catch (error) {
+        alert('Failed to remove friend: ' + (error.message || error));
+      }
+    }
 
     function filterGames() {
       var query = document.getElementById('searchInput').value.toLowerCase().trim();
