@@ -13,6 +13,9 @@
     .motd-banner { background: #f0fdf4; border-left: 4px solid #11AD36; border-radius: 4px; padding: 12px 16px; margin-bottom: 24px; }
     .motd-title { font-size: 13px; font-weight: bold; color: #11AD36; text-transform: uppercase; margin-bottom: 4px; }
     .motd-text { margin: 0; font-size: 14px; color: #333; }
+    .admin-tools { margin-bottom: 20px; padding: 10px 14px; border: 1px dashed #11AD36; border-radius: 6px; font-size: 13px; display: none; align-items: center; gap: 12px; }
+    .admin-tools button { background:#11AD36; color:#fff; border:none; border-radius:6px; padding:8px 14px; font-size:12px; font-weight:bold; cursor:pointer; }
+    .admin-tools button:disabled { background:#999; cursor:default; }
     .section-title { font-size: 22px; font-weight: bold; color: #111; margin: 24px 0 16px 0; }
     .section-title:first-of-type { margin-top: 0; }
     .games-grid { display:grid; grid-template-columns: repeat(auto-fill, minmax(190px,1fr)); gap:16px; }
@@ -71,6 +74,11 @@
       <div class="motd-banner">
         <div class="motd-title">Message of the Day</div>
         <p id="motdText" class="motd-text">Loading announcement...</p>
+      </div>
+
+      <div id="adminTools" class="admin-tools">
+        <span id="adminToolsStatus">Admin: build or refresh the lightweight game index.</span>
+        <button id="syncBtn" onclick="syncGameIndex()">Sync game index</button>
       </div>
 
       <div id="continueSection" style="display:none;">
@@ -152,6 +160,7 @@
     function getDb() { return window.firebaseDb || (typeof firebase !== 'undefined' ? firebase.database() : null); }
     function getAuth() { return window.firebaseAuth || (typeof firebase !== 'undefined' ? firebase.auth() : null); }
     var allGames = {};
+    var usingMeta = false;
     var cachedAvatar = null;
     var cachedAvatarUid = null;
     var launchToastTimer = null;
@@ -165,10 +174,6 @@
       return localStorage.getItem('loggedInUser') || '';
     }
 
-    function escapeHtml(str) {
-      if (!str) return '';
-      return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
-    }
     function safeThumbSrc(v) {
       if (typeof v !== 'string') return 'photo.png';
       var s = v.trim();
@@ -209,6 +214,19 @@
       }
     }
 
+    function showAdminTools() {
+      var box = document.getElementById('adminTools');
+      if (!box) return;
+      if (localStorage.getItem('isAdmin') !== 'true') { box.style.display = 'none'; return; }
+      box.style.display = 'flex';
+      var status = document.getElementById('adminToolsStatus');
+      if (status) {
+        status.textContent = usingMeta
+          ? 'Admin: the lightweight game index is active. Sync to add new games or remove deleted ones.'
+          : 'Admin: the game index is not built yet, so the full games are still being downloaded.';
+      }
+    }
+
     function loadMOTD() {
       var db = getDb(); if (!db) return;
       db.ref('motd').once('value').then(function (snapshot) {
@@ -222,14 +240,67 @@
     function loadGames() {
       var db = getDb(); if (!db) return;
       Promise.all([
-        db.ref('games').limitToLast(50).once('value').catch(function () { return { val: function () { return {}; } }; }),
+        db.ref('gamesMeta').limitToLast(50).once('value').catch(function () { return { val: function () { return null; } }; }),
         loadFavState()
       ]).then(function (res) {
-        allGames = (res[0].val() || {});
-        renderGames(allGames);
+        var meta = res[0].val();
+        if (meta && Object.keys(meta).length) {
+          usingMeta = true;
+          allGames = meta;
+          renderGames(allGames);
+          showAdminTools();
+          return null;
+        }
+        return db.ref('games').limitToLast(50).once('value').catch(function () { return { val: function () { return {}; } }; }).then(function (snap) {
+          usingMeta = false;
+          allGames = snap.val() || {};
+          renderGames(allGames);
+          showAdminTools();
+        });
       }).catch(function () {
         document.getElementById('gamesContainer').textContent = 'Error loading games list.';
       });
+    }
+
+    async function syncGameIndex() {
+      var db = getDb();
+      if (!db || localStorage.getItem('isAdmin') !== 'true') return;
+      if (!confirm('This downloads every game once to build the lightweight index. Continue?')) return;
+      var btn = document.getElementById('syncBtn');
+      if (btn) { btn.disabled = true; btn.textContent = 'Syncing...'; }
+      try {
+        var gamesSnap = await db.ref('games').once('value');
+        var metaSnap = await db.ref('gamesMeta').once('value');
+        var games = gamesSnap.val() || {};
+        var oldMeta = metaSnap.val() || {};
+        var updates = {};
+        var added = 0;
+        var removed = 0;
+        Object.keys(games).forEach(function (id) {
+          if (/[.#$[\]]/.test(id)) return;
+          var g = games[id] || {};
+          if (!g.title || !g.creatorUid) return;
+          var meta = {
+            title: g.title,
+            description: g.description || '',
+            creatorUid: g.creatorUid,
+            creator: g.creator || 'Anonymous',
+            maxPlayers: Number(g.maxPlayers) || 12,
+            timestamp: Number(g.timestamp) || Date.now()
+          };
+          if (typeof g.thumbnail === 'string' && g.thumbnail) meta.thumbnail = g.thumbnail;
+          updates['gamesMeta/' + id] = meta;
+          added++;
+        });
+        Object.keys(oldMeta).forEach(function (id) {
+          if (!games[id]) { updates['gamesMeta/' + id] = null; removed++; }
+        });
+        if (added || removed) await db.ref().update(updates);
+        alert('Index synced. ' + added + ' games indexed, ' + removed + ' removed. Reload the page.');
+      } catch (e) {
+        alert('Sync failed: ' + (e.message || e));
+      }
+      if (btn) { btn.disabled = false; btn.textContent = 'Sync game index'; }
     }
 
     var myFavorites = {};
@@ -612,6 +683,7 @@
       });
       return parts.join(',');
     }
+
     function preloadAvatar() {
       var uid = currentUid();
       var db = getDb();
@@ -631,6 +703,7 @@
       if (t) t.style.display = 'none';
       if (launchToastTimer) { clearTimeout(launchToastTimer); launchToastTimer = null; }
     }
+
     function openProtocolUrl(url) {
       var handled = false;
       function onLeave() { handled = true; }
@@ -654,6 +727,7 @@
         }
       }, 2500);
     }
+
     function launchGame(key) {
       if (!key || /[.#$[\]]/.test(key)) { alert('Invalid place.'); return; }
       var game = allGames[key];
@@ -662,24 +736,23 @@
         return;
       }
 
-      var mapData = game.fileData || '';
-      if (!mapData) {
-        alert('This place has no map data to launch.');
-        return;
+      var finalUrl = 'dynaduck://launch?gameId=' + encodeURIComponent(key) + '&title=' + encodeURIComponent(game.title || 'Untitled');
+
+      if (!usingMeta) {
+        if (!game.fileData) {
+          alert('This place has no map data to launch.');
+          return;
+        }
+        try {
+          var mapBlob = new Blob([game.fileData], { type: 'application/octet-stream' });
+          finalUrl += '&mapUrl=' + encodeURIComponent(URL.createObjectURL(mapBlob));
+        } catch (e) {}
       }
+
       recordRecent(key);
 
-      var title = game.title || 'Untitled';
-      var username = currentUsername();
-      var finalUrl = 'dynaduck://launch?gameId=' + encodeURIComponent(key) + '&title=' + encodeURIComponent(title);
-
-      try {
-        var mapBlob = new Blob([mapData], { type: 'application/octet-stream' });
-        finalUrl += '&mapUrl=' + encodeURIComponent(URL.createObjectURL(mapBlob));
-      } catch (e) {}
-
       if (currentUid()) {
-        finalUrl += '&username=' + encodeURIComponent(username);
+        finalUrl += '&username=' + encodeURIComponent(currentUsername());
         finalUrl += '&avatar=' + encodeURIComponent(cachedAvatar || avatarToString({}));
       }
 
